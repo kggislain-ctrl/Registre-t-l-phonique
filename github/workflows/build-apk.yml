@@ -1,0 +1,77 @@
+name: Build Android APK (Kivy / Buildozer)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v4
+
+      - name: Vérifier la présence des fichiers essentiels
+        run: |
+          ls -la
+          test -f main.py
+          test -f appli.py
+          test -f buildozer.spec
+          if [ ! -f icon.png ] && [ -f icon.jpg ]; then
+            cp icon.jpg icon.png
+            echo "icon.jpg copié vers icon.png pour correspondre à buildozer.spec et appli.py"
+          fi
+          test -f icon.png
+
+      - name: Configurer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Installer les dépendances système pour Buildozer & python-for-android
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip openjdk-17-jdk python3-pip python3-setuptools \
+            python3-wheel autoconf libtool pkg-config zlib1g-dev \
+            libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev \
+            lld clang
+
+      - name: Installer Buildozer et Cython
+        run: |
+          python3 -m pip install --upgrade pip wheel setuptools
+          pip install --upgrade cython==0.29.36 buildozer
+
+      - name: Restaurer le cache Buildozer (SDK / NDK / builds)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: buildozer-cache-${{ runner.os }}-${{ hashFiles('buildozer.spec', 'main.py', 'appli.py') }}
+          restore-keys: |
+            buildozer-cache-${{ runner.os }}-
+
+      - name: Compiler l'APK Debug avec Buildozer
+        env:
+          # Accepte automatiquement les licences Android SDK si nécessaire
+          ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
+        run: |
+          buildozer -v android debug
+
+      - name: Lister les APK générés
+        run: |
+          ls -lh bin/*.apk
+
+      - name: Téléverser l'APK dans les Artifacts GitHub
+        uses: actions/upload-artifact@v4
+        with:
+          name: lcmg-repertoire-apk
+          path: bin/*.apk
+          if-no-files-found: error
