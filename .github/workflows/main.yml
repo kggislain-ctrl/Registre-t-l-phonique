@@ -1,0 +1,72 @@
+name: Compiler APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Récupérer le code source
+        uses: actions/checkout@v5
+
+      - name: Vérifier les 4 fichiers
+        run: |
+          for f in main.py appli.py buildozer.spec icon.png; do
+            test -f "$f" || { echo "::error::Fichier manquant : $f"; exit 1; }
+          done
+
+      - name: Configurer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Configurer Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Installer les outils système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip autoconf automake autopoint gettext \
+            libtool libtool-bin libltdl-dev pkg-config cmake zlib1g-dev \
+            libncurses-dev libffi-dev libssl-dev
+
+      - name: Installer Buildozer
+        run: |
+          pip install "buildozer==1.6.0" "cython<3.0" setuptools
+
+      - name: Ignorer les versions d'essai (rc) d'Android
+        run: |
+          python - <<'EOF'
+          import pathlib, buildozer.targets.android as android
+          fichier = pathlib.Path(android.__file__)
+          correctif = (
+              "\n_liste_origine = TargetAndroid._android_list_build_tools_versions\n"
+              "def _liste_stable(self):\n"
+              "    return [v for v in _liste_origine(self) if 'rc' not in str(v)]\n"
+              "TargetAndroid._android_list_build_tools_versions = _liste_stable\n"
+          )
+          fichier.write_text(fichier.read_text() + correctif)
+          EOF
+
+      - name: Restaurer le cache Buildozer
+        uses: actions/cache@v4
+        with:
+          path: ~/.buildozer
+          key: buildozer-v2-${{ hashFiles('buildozer.spec') }}
+
+      - name: Compiler l'APK
+        run: buildozer -v android debug
+
+      - name: Téléverser l'APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: bin/*.apk
+          if-no-files-found: error
+      
